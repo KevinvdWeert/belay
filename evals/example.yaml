@@ -1,0 +1,16 @@
+- q: where are secrets detected?
+  expect: [src/belay/filters.py]
+- q: how are search results merged?
+  expect: [src/belay/search.py]
+- q: how is a markdown note split into chunks by heading?
+  expect: [src/belay/chunking/markdown.py]
+- q: where are files read from git objects instead of the working tree?
+  expect: [src/belay/gitsrc.py]
+- q: how does incremental indexing decide which files changed?
+  expect: [src/belay/index.py]
+- q: where is the sqlite-vec table created?
+  expect: [src/belay/store.py]
+- q: how are code files split into function chunks with tree-sitter?
+  expect: [src/belay/chunking/code.py]
+- q: where is token usage read from Claude Code transcripts?
+  expect: [src/belay/transcripts.py, src/belay/report.py]

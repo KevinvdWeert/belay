@@ -1,0 +1,112 @@
+# Belay
+
+Belay is a small search index over your git repos and your Markdown notes,
+built for Claude. It is a map, not a workplace: Claude asks Belay where
+something lives and gets back the exact file and line range, then reads or
+edits the code where you normally work. Belay never edits code.
+
+## Why it saves tokens
+
+When Claude explores a repo with `grep`, `cat` and `find`, every line of that
+output stays in the conversation and is read again on every later turn. A
+Belay search returns at most five short snippets (capped at 1,500 tokens),
+each with its path, line range, symbol and commit, so Claude can open only
+the lines it needs.
+
+## How it works
+
+- Sources are read from git objects at a fixed branch, not from the working
+  tree, so uncommitted changes are never indexed.
+- Files are filtered (a denylist for secrets, lockfiles, vendored and built
+  files; files over 500 KB; binaries; minified lines) and scanned for
+  secrets. A chunk with a secret is dropped, and only its path and line are
+  logged.
+- Markdown is split by heading. Code is split by top-level definitions with
+  tree-sitter (PHP, Python, JavaScript, TypeScript, CSS, SCSS); other files
+  use 60-line windows.
+- Chunks are embedded locally with FastEmbed (`BAAI/bge-small-en-v1.5`) and
+  stored in one SQLite file with FTS5 and sqlite-vec. Search merges keyword
+  and vector results with reciprocal rank fusion.
+- Indexing is incremental: only files changed since the last indexed commit
+  are read, and only chunks whose text changed are embedded again.
+
+## Install
+
+Belay needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
+
+```sh
+git clone https://github.com/you/belay.git
+cd belay
+uv sync
+```
+
+The first index downloads the embedding model (about 70 MB) and the
+tree-sitter grammars it needs.
+
+## Configure
+
+Copy `belay.example.toml` to `~/.config/belay/belay.toml` (or set
+`BELAY_CONFIG` to another path) and list your sources. Each source is a
+local git clone with a `collection` of `code` or `notes` and the branch to
+index. Your real config is never committed: `belay.toml` and `*.db` are in
+`.gitignore`.
+
+## Use
+
+```sh
+uv run belay index                      # index every source (incremental)
+uv run belay index --source api-server  # one source
+uv run belay reindex                    # rebuild from scratch
+uv run belay sources                    # what is indexed, at which commit
+uv run belay search "where do we retry failed webhooks"
+uv run belay search "handle_refund" --collection code --path "src/*.py" -k 3
+```
+
+A result looks like this:
+
+```
+[1] code · api-server · src/webhooks/retry.ts:110-145 · retryWebhook() · dev@a1b2c3d
+export async function retryWebhook(...) {
+```
+
+### Check that search is good enough
+
+Write questions you would really ask, with the files that answer them:
+
+```yaml
+- q: where do we retry failed webhooks?
+  expect: [src/webhooks/retry.ts]
+```
+
+Then run `uv run belay eval questions.yaml`. It prints `recall@5` and every
+miss, and exits non-zero below `--min` (default 0.8). `uv run belay
+eval-draft --out draft.yaml` drafts questions from your Claude Code history:
+your prompts, paired with the files Claude then read or edited. Review the
+draft by hand before you trust it. `evals/example.yaml` holds eight
+questions about Belay's own code.
+
+### Measure token use
+
+`uv run belay report --since 2026-12-01` reads your Claude Code transcripts
+in `~/.claude/projects` and prints context size, cache-read and output
+tokens, and how many exploration calls (`grep`, `cat`, `Read`, …) were made.
+Run it before and after you start using Belay. Nothing leaves your machine.
+
+## Tell Claude to use it
+
+Add a line like this to your `CLAUDE.md`:
+
+```
+Before exploring a repo with grep, cat or find, use belay search to find the file and lines.
+```
+
+## Roadmap
+
+Next is the server: an MCP endpoint (`search`, `read_lines`, `save_note`,
+`sources`) behind GitHub login, git polling for new commits, and setup notes
+for running it under systemd behind nginx, so the same index works as a
+custom connector in claude.ai, the Claude phone app and Claude Code.
+
+## License
+
+MIT. See `LICENSE`.

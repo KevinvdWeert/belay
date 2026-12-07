@@ -1,0 +1,21 @@
+# Copy to ~/.config/belay/belay.toml (or point BELAY_CONFIG at it). Never commit your real config.
+
+data_dir = "~/.local/share/belay"
+model = "BAAI/bge-small-en-v1.5"
+k = 5
+response_cap_tokens = 1500
+deny = []  # extra glob patterns to skip, e.g. ["*.sql", "fixtures/*"]
+
+[[source]]
+name = "api-server"
+collection = "code"
+branch = "main"
+path = "~/Projects/api-server"
+url = "https://github.com/you/api-server.git"
+
+[[source]]
+name = "vault"
+collection = "notes"
+branch = "main"
+path = "~/Notes"
+url = "https://github.com/you/vault.git"
