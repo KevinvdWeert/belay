@@ -1,0 +1,29 @@
+[project]
+name = "belay"
+version = "0.1.0"
+description = "Self-hosted search over your repos and notes for Claude"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastembed>=0.9.1",
+    "pyyaml>=6.0.4",
+    "sqlite-vec>=0.1.9",
+    "tree-sitter-language-pack>=2.0.0",
+]
+
+[project.scripts]
+belay = "belay.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.4,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: needs the real embedding model or network"]
+addopts = "-m 'not slow'"
