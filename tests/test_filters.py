@@ -53,3 +53,41 @@ def test_finds_private_key():
 
 def test_finds_github_token():
     assert find_secret("a\nb\nt = ghp_" + "A" * 36) == 3
+
+
+@pytest.mark.parametrize("p", [".ENV", "config/Secrets.yml", "Credentials.json", "server.KEY", "Vendor/a.php",
+                               "Build/x.js", "wp-config-staging.php", "secrets/db.txt", ".trash/old note.md"])
+def test_denied_case_insensitive_and_segments(p):
+    assert is_denied(p)
+
+
+def test_markdown_long_paragraph_is_indexable():
+    assert is_indexable("Areas/idea.md", ("word " * 400 + "\n").encode())
+
+
+@pytest.mark.parametrize("text", [
+    '{"password": "hunter2hunter2"}',
+    '"api_key": "abcd1234efgh5678"',
+    "'password' => 'hunter2hunter2',",
+    "define('DB_PASSWORD', 'hunter2hunter2');",
+    "password: hunter2hunter2",
+    "DB_PASSWORD=hunter2hunter2",
+    "export STRIPE_SECRET_KEY=abcdefgh12345678",
+    "key = 'sk_test_" + "a" * 24 + "'",
+    "xoxb-1234567890-abcdefghij",
+    "AIza" + "B" * 35,
+    "npm_" + "c" * 36,
+])
+def test_finds_more_secret_formats(text):
+    assert find_secret(text) == 1
+
+
+@pytest.mark.parametrize("text", [
+    "password = os.environ['DB_PASSWORD']",
+    "token: string;",
+    "password: process.env.DB_PASSWORD,",
+    "const TOKEN_TTL = 3600",
+    "define('DB_PASSWORD', getenv('DB_PASSWORD'));",
+])
+def test_no_secret_false_positives(text):
+    assert find_secret(text) is None
