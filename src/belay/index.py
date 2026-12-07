@@ -45,9 +45,12 @@ class Indexer:
             if full or state is None or state.branch != src.branch:
                 self.store.delete_source(src.name)
                 todo = list_files(src.path, new)
-            elif state.commit == new:
-                return res
             else:
+                for path in self.store.source_paths(src.name):
+                    if is_denied(path, self.cfg.deny):
+                        res.removed += self.store.delete_file(src.name, path)
+                if state.commit == new:
+                    return res
                 other = self.store.source_models(src.name) - {self.embedder.name}
                 if other:
                     res.error = (f"{src.name} was indexed with {', '.join(sorted(other))}, not "

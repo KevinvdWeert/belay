@@ -162,3 +162,14 @@ def test_draft_eval_counts_edits_after_follow_ups(make_repo):
     s = session(str(r.path), Turn("the module a loader is slow on big inputs", None, []), read(f"{r.path}/src/a.py"),
                 Turn("ok go ahead", None, []), edit(f"{r.path}/src/a.py"))
     assert [i.expect for i in draft_eval([s], cfg_for(r))] == [["src/a.py"]]
+
+
+def test_run_eval_scopes_search_to_item_source(tmp_path):
+    emb = FakeEmbedder(dim=16)
+    s = Store(tmp_path / "t.db", dim=emb.dim)
+    for source in ("aaa", "bbb"):
+        meta = FileMeta("code", source, "main", "c1", None, "fake")
+        c = Chunk("src/refund.py", 1, 2, None, "x", f"src/refund.py\nhandle_refund {source}", [])
+        s.apply_file("src/refund.py", meta, [c], {c.sha256: emb.embed_documents([c.text])[0]})
+    items = [EvalItem("handle_refund", ["src/refund.py"], "aaa"), EvalItem("handle_refund", ["src/refund.py"], "bbb")]
+    assert run_eval(s, emb, items, k=1).recall == 1.0

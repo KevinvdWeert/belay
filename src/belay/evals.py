@@ -48,7 +48,7 @@ def save_eval(path: Path, items: list[EvalItem]) -> None:
 def run_eval(store: Store, embedder: Embedder, items: list[EvalItem], k: int = 5) -> EvalResult:
     misses = []
     for item in items:
-        hits = search(store, embedder, item.q, k=k)
+        hits = search(store, embedder, item.q, k=k, source=item.source)
         if not any(h.path in item.expect and (item.source is None or h.source == item.source) for h in hits):
             misses.append((item, [h.path for h in hits]))
     total = len(items)

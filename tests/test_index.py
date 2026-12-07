@@ -208,3 +208,12 @@ def test_index_all_prunes_removed_sources(make_repo, tmp_path):
     Indexer(ix.store, ix.embedder, Config(data_dir=tmp_path / "data", sources=[source(a)])).index_all()
     assert [s.name for s in ix.store.stats()] == ["a"]
     assert {r[0] for r in ix.store.db.execute("SELECT DISTINCT source FROM chunks")} == {"a"}
+
+
+def test_newly_denied_files_are_removed_on_next_index(make_repo, tmp_path):
+    r = make_repo(); r.write("LICENSE", "MIT license text\n"); r.write("a.py", "x = 1\n"); r.commit("1")
+    ix = indexer(tmp_path, source(r))
+    ix.index_source(SRC)
+    ix.cfg = Config(data_dir=ix.cfg.data_dir, deny=["LICENSE*"], sources=ix.cfg.sources)
+    res = ix.index_source(SRC)
+    assert paths(ix) == {"a.py"} and res.removed == 1
