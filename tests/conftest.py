@@ -80,3 +80,8 @@ def make_remote(tmp_path):
                        capture_output=True)
         return remote
     return factory
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"

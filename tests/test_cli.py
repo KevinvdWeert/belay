@@ -92,3 +92,33 @@ def test_model_dimension_change_is_a_clear_error(make_repo, tmp_path, capsys, mo
     monkeypatch.setattr(belay.cli, "make_embedder", lambda cfg: FakeEmbedder(dim=16))
     assert main(["--config", cfg, "index"]) == 2
     assert "dimension" in capsys.readouterr().err
+
+
+def test_sync_command_exit_codes(make_repo, make_remote, tmp_path, capsys):
+    r = retry_repo(make_repo)
+    remote = make_remote(r)
+    text = (f'data_dir = "{tmp_path / "data"}"\n\n[[source]]\nname = "api"\ncollection = "code"\nbranch = "main"\n'
+            f'url = "{remote}"\n')
+    cfg = tmp_path / "belay.toml"
+    cfg.write_text(text)
+    assert main(["--config", str(cfg), "sync"]) == 0
+    assert "api: 1 files" in capsys.readouterr().out
+    cfg.write_text(text.replace('branch = "main"', 'branch = "nope"'))
+    assert main(["--config", str(cfg), "sync"]) == 1
+    assert "ERROR" in capsys.readouterr().out
+
+
+def test_serve_requires_server_section(make_repo, tmp_path, capsys):
+    cfg = write_config(tmp_path, retry_repo(make_repo))
+    assert main(["--config", cfg, "serve"]) == 2
+    assert "[server]" in capsys.readouterr().err
+
+
+def test_prefetch_loads_model_and_grammars(tmp_path, monkeypatch, capsys):
+    loaded = []
+    monkeypatch.setattr(belay.cli, "get_language", loaded.append)
+    cfg = tmp_path / "belay.toml"
+    cfg.write_text(f'data_dir = "{tmp_path / "data"}"\n')
+    assert main(["--config", str(cfg), "prefetch"]) == 0
+    assert set(loaded) == {"php", "python", "javascript", "typescript", "tsx", "css", "scss"}
+    assert len(capsys.readouterr().out.strip().splitlines()) == 1

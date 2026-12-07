@@ -1,11 +1,16 @@
 import argparse
 import sys
+import threading
 from datetime import date
 from pathlib import Path
 
+from tree_sitter_language_pack import get_language
+
+from belay.chunking.code import LANGUAGES
 from belay.config import Config, ConfigError, default_config_path, load_config
 from belay.embed import make_embedder
 from belay.evals import draft_eval, load_eval, run_eval, save_eval
+from belay.gitsync import GitAuth, Syncer
 from belay.index import Indexer
 from belay.report import build_report
 from belay.search import format_hits, search
@@ -24,12 +29,44 @@ def cmd_index(cfg: Config, args: argparse.Namespace, full: bool) -> int:
         results = Indexer(store, embedder, cfg).index_all(args.source, full=full)
     finally:
         store.close()
+    print_results(results)
+    return 1 if any(r.error for r in results) else 0
+
+
+def print_results(results) -> None:
     for r in results:
         if r.error:
             print(f"{r.source}: ERROR {r.error}")
         else:
             print(f"{r.source}: {r.files} files, +{r.added} −{r.removed} chunks, {r.secrets_skipped} secrets skipped")
+
+
+def cmd_sync(cfg: Config, args: argparse.Namespace) -> int:
+    store, embedder = _open(cfg)
+    try:
+        auth = GitAuth(cfg.server.github_token_file if cfg.server else None, cfg.data_dir)
+        syncer = Syncer(cfg, Indexer(store, embedder, cfg), threading.Lock(), auth)
+        results = syncer.poll_once()
+    finally:
+        store.close()
+    print_results(results)
     return 1 if any(r.error for r in results) else 0
+
+
+def cmd_prefetch(cfg: Config, args: argparse.Namespace) -> int:
+    make_embedder(cfg).embed_query("belay")
+    langs = sorted(set(LANGUAGES.values()))
+    for lang in langs:
+        get_language(lang)
+    print(f"prefetched {cfg.model} and {len(langs)} grammars")
+    return 0
+
+
+def cmd_serve(cfg: Config, args: argparse.Namespace) -> int:
+    from belay.server import serve
+
+    serve(cfg)
+    return 0
 
 
 def cmd_search(cfg: Config, args: argparse.Namespace) -> int:
@@ -108,6 +145,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--lang")
     s.add_argument("-k", type=int)
     sub.add_parser("sources")
+    sub.add_parser("serve")
+    sub.add_parser("sync")
+    sub.add_parser("prefetch")
     s = sub.add_parser("eval")
     s.add_argument("file", type=Path)
     s.add_argument("--min", type=float, default=0.8)
@@ -137,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return run(cfg, args)
-    except StoreError as e:
+    except (StoreError, ConfigError) as e:
         print(f"belay: {e}", file=sys.stderr)
         return 2
 
@@ -149,6 +189,12 @@ def run(cfg: Config, args: argparse.Namespace) -> int:
         return cmd_index(cfg, args, True)
     if args.command == "search":
         return cmd_search(cfg, args)
+    if args.command == "serve":
+        return cmd_serve(cfg, args)
+    if args.command == "sync":
+        return cmd_sync(cfg, args)
+    if args.command == "prefetch":
+        return cmd_prefetch(cfg, args)
     if args.command == "eval":
         return cmd_eval(cfg, args)
     if args.command == "eval-draft":
