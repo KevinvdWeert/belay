@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,10 +84,11 @@ def fts_query(query: str) -> str:
 class Store:
     def __init__(self, path: Path, dim: int | None = None, threads: bool = False):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=not threads)
-        self.db.enable_load_extension(True)
-        sqlite_vec.load(self.db)
-        self.db.enable_load_extension(False)
+        self.path = path
+        self.threads = threads
+        self.local = threading.local()
+        self.owner = threading.get_ident()
+        self.main = self._connect()
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -117,6 +119,22 @@ class Store:
             self.db.execute("INSERT OR IGNORE INTO meta VALUES ('dim', ?)", (str(self.dim),))
             self.db.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0("
                             f"embedding float[{self.dim}] distance_metric=cosine, collection text, source text)")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, check_same_thread=not self.threads)
+        db.enable_load_extension(True)
+        sqlite_vec.load(db)
+        db.enable_load_extension(False)
+        return db
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        if not self.threads or threading.get_ident() == self.owner:
+            return self.main
+        conn = getattr(self.local, "conn", None)
+        if conn is None:
+            conn = self.local.conn = self._connect()
+        return conn
 
     def get_source(self, name: str) -> SourceState | None:
         row = self.db.execute("SELECT name, branch, commit_sha, indexed_at FROM sources WHERE name = ?",

@@ -227,3 +227,47 @@ def test_save_note_reports_index_failure(make_repo, make_remote, tmp_path, monke
     monkeypatch.setattr(tools.indexer, "index_source", lambda s, full=False: IndexResult(s.name, error="boom"))
     out = tools.save_note("Late note", "body")
     assert out.startswith("Saved Claude/") and out.endswith(" (not yet searchable: boom)")
+
+
+def test_concurrent_reads_while_indexing(make_repo, tmp_path):
+    r = code_repo(make_repo, {"src/retry.py": "def retry_webhook():\n    return 1\n" * 3})
+    src = code_source(r)
+    cfg = Config(data_dir=tmp_path / "data", sources=[src])
+    emb = FakeEmbedder()
+    writer = Store(cfg.db_path, dim=emb.dim, threads=True)
+    indexer = Indexer(writer, emb, cfg)
+    indexer.index_all()
+    reader = Store(cfg.db_path, threads=True)
+    lock = threading.Lock()
+    tools = Tools(cfg, reader, emb, indexer, lock, GitAuth(None, tmp_path / "auth"))
+    outputs, errors = [], []
+    start = threading.Barrier(9)
+
+    def read():
+        start.wait()
+        try:
+            for _ in range(20):
+                outputs.append(tools.search("retry_webhook"))
+                outputs.append(tools.read_lines(src.name, "src/retry.py", 1, 2))
+        except Exception as e:
+            errors.append(e)
+
+    def write():
+        start.wait()
+        try:
+            for i in range(5):
+                r.write(f"src/new{i}.py", f"def added_{i}():\n    return {i}\n")
+                r.commit(f"c{i}")
+                with lock:
+                    indexer.index_source(src)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=read) for _ in range(8)] + [threading.Thread(target=write)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(outputs) == 8 * 40
+    assert not [o for o in outputs if o.startswith("Error:")]
