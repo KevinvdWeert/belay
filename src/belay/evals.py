@@ -89,14 +89,16 @@ def draft_eval(sessions: Iterable[Session], cfg: Config, limit: int = 40) -> lis
         edited: list[tuple[str, str]] = []
         for turn in [*session.turns, None]:
             if turn is None or turn.user_text is not None:
-                if prompt and 0 < len(edited) <= MAX_EDITED:
-                    name = Counter(src for src, _ in edited).most_common(1)[0][0]
-                    items.append(EvalItem(prompt, [rel for src, rel in edited if src == name], name))
-                prompt, edited = (clean_prompt(turn.user_text), []) if turn else (None, [])
+                if prompt:
+                    if 0 < len(edited) <= MAX_EDITED:
+                        name = Counter(src for src, _ in edited).most_common(1)[0][0]
+                        items.append(EvalItem(prompt, [rel for src, rel in edited if src == name], name))
+                    break
+                prompt = clean_prompt(turn.user_text) if turn else None
                 continue
             for call in turn.tool_calls:
                 fp = call.input.get("file_path") or call.input.get("notebook_path")
-                if call.name not in EDIT_TOOLS or not isinstance(fp, str):
+                if not prompt or call.name not in EDIT_TOOLS or not isinstance(fp, str):
                     continue
                 hit = locate(cwd / fp)
                 if hit and hit not in edited:

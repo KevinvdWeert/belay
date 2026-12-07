@@ -148,3 +148,17 @@ def test_eval_draft_cli_writes_yaml(make_repo, tmp_path, monkeypatch):
     out = tmp_path / "draft.yaml"
     assert main(["--config", str(cfg), "eval-draft", "--out", str(out)]) == 0
     assert load_eval(out) == [EvalItem("question about module a here", ["src/a.py"], "api")]
+
+
+def test_draft_eval_uses_only_the_first_prompt_of_a_session(make_repo):
+    r = make_repo(); r.write("src/a.py", "x\n"); r.write("src/b.py", "y\n"); r.commit("1")
+    s = session(str(r.path), Turn("add caching to the module a loader", None, []), edit(f"{r.path}/src/a.py"),
+                Turn("ok looks good, now go on with point two", None, []), edit(f"{r.path}/src/b.py"))
+    assert [i.q for i in draft_eval([s], cfg_for(r))] == ["add caching to the module a loader"]
+
+
+def test_draft_eval_first_prompt_without_edits_gives_nothing(make_repo):
+    r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
+    s = session(str(r.path), Turn("explain how the module a loader works", None, []), read(f"{r.path}/src/a.py"),
+                Turn("ok then change the loader to cache results", None, []), edit(f"{r.path}/src/a.py"))
+    assert draft_eval([s], cfg_for(r)) == []
