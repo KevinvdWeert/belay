@@ -91,9 +91,11 @@ class Syncer:
         self.auth = auth
 
     def _sync(self, src: SourceConfig) -> None:
-        ensure_clone(src, self.auth)
+        with self.lock:
+            ensure_clone(src, self.auth)
         if remote_head(src.url, src.branch, self.auth) != _local_head(src):
-            fetch_branch(src, self.auth)
+            with self.lock:
+                fetch_branch(src, self.auth)
 
     def poll_once(self) -> list[IndexResult]:
         results = []

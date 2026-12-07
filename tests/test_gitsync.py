@@ -159,3 +159,28 @@ def test_every_git_call_disables_credential_helper(tmp_path, monkeypatch):
     gitsync.fetch_branch(src, auth)
     assert len(seen) == 3
     assert all(a[:3] == ["git", "-c", "credential.helper="] for a in seen)
+
+
+def test_poll_clone_and_fetch_run_under_lock(make_repo, make_remote, tmp_path, monkeypatch):
+    r = make_repo(); r.write("a.py", "x = 1\n"); r.commit("1")
+    remote = make_remote(r)
+    sy = syncer(tmp_path, remote_source("proj", remote, tmp_path))
+    held = []
+    real_clone, real_fetch = gitsync.ensure_clone, gitsync.fetch_branch
+
+    def clone(*a, **k):
+        held.append(("clone", sy.lock.locked()))
+        return real_clone(*a, **k)
+
+    def fetch(*a, **k):
+        held.append(("fetch", sy.lock.locked()))
+        return real_fetch(*a, **k)
+
+    monkeypatch.setattr(gitsync, "ensure_clone", clone)
+    monkeypatch.setattr(gitsync, "fetch_branch", fetch)
+    sy.poll_once()
+    r.write("b.py", "y = 2\n"); r.commit("2")
+    r._git("push", "-q", str(remote), "main")
+    sy.poll_once()
+    assert ("fetch", True) in held
+    assert held and all(locked for _, locked in held)
