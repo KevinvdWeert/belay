@@ -1,6 +1,97 @@
+import argparse
 import sys
+from pathlib import Path
+
+from belay.config import Config, ConfigError, default_config_path, load_config
+from belay.embed import make_embedder
+from belay.index import Indexer
+from belay.search import format_hits, search
+from belay.store import Store
+
+
+def _open(cfg: Config):
+    embedder = make_embedder(cfg)
+    return Store(cfg.db_path, dim=embedder.dim), embedder
+
+
+def cmd_index(cfg: Config, args: argparse.Namespace, full: bool) -> int:
+    store, embedder = _open(cfg)
+    try:
+        results = Indexer(store, embedder, cfg).index_all(args.source, full=full)
+    finally:
+        store.close()
+    for r in results:
+        if r.error:
+            print(f"{r.source}: ERROR {r.error}")
+        else:
+            print(f"{r.source}: {r.files} files, +{r.added} −{r.removed} chunks, {r.secrets_skipped} secrets skipped")
+    return 1 if any(r.error for r in results) else 0
+
+
+def cmd_search(cfg: Config, args: argparse.Namespace) -> int:
+    store, embedder = _open(cfg)
+    try:
+        hits = search(store, embedder, args.query, k=args.k or cfg.k, collection=args.collection,
+                      source=args.source, path=args.path, lang=args.lang)
+    finally:
+        store.close()
+    print(format_hits(hits, cfg.response_cap_tokens))
+    return 0
+
+
+def cmd_sources(cfg: Config, args: argparse.Namespace) -> int:
+    if not cfg.db_path.exists():
+        print("No index yet: run belay index")
+        return 0
+    store = Store(cfg.db_path, dim=1)
+    try:
+        stats = store.stats()
+    finally:
+        store.close()
+    rows = [("source", "collection", "files", "chunks", "branch", "commit", "indexed")]
+    rows += [(s.name, s.collection, str(s.files), str(s.chunks), s.branch, s.commit[:7], s.indexed_at) for s in stats]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(v.ljust(w) for v, w in zip(r, widths)).rstrip())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="belay")
+    p.add_argument("--config", type=Path, default=None, help="path to belay.toml")
+    sub = p.add_subparsers(dest="command")
+    for name in ("index", "reindex"):
+        s = sub.add_parser(name)
+        s.add_argument("--source", action="append", help="only this source (repeatable)")
+        if name == "index":
+            s.add_argument("--full", action="store_true", help="rebuild from scratch")
+    s = sub.add_parser("search")
+    s.add_argument("query")
+    s.add_argument("--collection", choices=["code", "notes"])
+    s.add_argument("--source")
+    s.add_argument("--path", help="glob on the file path")
+    s.add_argument("--lang")
+    s.add_argument("-k", type=int)
+    sub.add_parser("sources")
+    return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    print("usage: belay {index,reindex,search,sources,eval,eval-draft,report} ...", file=sys.stderr)
-    return 2
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_usage(sys.stderr)
+        return 2
+    path = args.config or default_config_path()
+    try:
+        cfg = load_config(path)
+    except ConfigError as e:
+        print(f"belay: cannot load config {path}: {e}", file=sys.stderr)
+        return 2
+    if args.command == "index":
+        return cmd_index(cfg, args, args.full)
+    if args.command == "reindex":
+        return cmd_index(cfg, args, True)
+    if args.command == "search":
+        return cmd_search(cfg, args)
+    return cmd_sources(cfg, args)
