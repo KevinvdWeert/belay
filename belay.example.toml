@@ -19,3 +19,16 @@ collection = "notes"
 branch = "main"
 path = "~/Notes"
 url = "https://github.com/you/vault.git"
+
+# [server]
+# base_url = "https://belay.example.com"
+# host = "127.0.0.1"
+# port = 8765
+# poll_interval = 300
+# github_token_file = "~/.config/belay/github-token"
+# oauth_client_id = "your-github-oauth-client-id"
+# oauth_client_secret_file = "~/.config/belay/oauth-secret"
+# jwt_key_file = "~/.config/belay/jwt-key"
+# allowed_users = ["your-github-login"]
+# notes_source = "vault"
+# git_author = "Belay <belay@localhost>"

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from belay.config import ConfigError, default_config_path, load_config
+from belay.config import ConfigError, default_config_path, load_config, notes_source_of
 
 SOURCE = """
 [[source]]
@@ -52,3 +52,49 @@ def test_default_config_path_honours_env(monkeypatch, tmp_path):
     assert default_config_path() == tmp_path / "x.toml"
     monkeypatch.delenv("BELAY_CONFIG")
     assert default_config_path() == Path.home() / ".config/belay/belay.toml"
+
+
+SERVER = """
+[server]
+base_url = "https://belay.example.com"
+allowed_users = ["someone"]
+github_token_file = "~/t"
+"""
+
+
+def test_server_section_parsed(tmp_path):
+    cfg = load_config(write(tmp_path, MINIMAL_TOML + SERVER))
+    assert cfg.server.base_url == "https://belay.example.com" and cfg.server.port == 8765
+    assert cfg.server.allowed_users == ["someone"] and cfg.server.github_token_file == Path.home() / "t"
+    assert cfg.server.host == "127.0.0.1" and cfg.server.poll_interval == 300
+    assert cfg.server.jwt_key_file is None and cfg.server.notes_source is None
+
+
+def test_no_server_section_is_none(tmp_path):
+    assert load_config(write(tmp_path, MINIMAL_TOML)).server is None
+
+
+def test_url_only_source_gets_repo_path(tmp_path):
+    text = 'data_dir = "/data/belay"\n[[source]]\nname = "api"\ncollection = "code"\nurl = "https://example.com/api.git"\n'
+    cfg = load_config(write(tmp_path, text))
+    assert cfg.sources[0].path == Path("/data/belay/repos/api.git")
+
+
+@pytest.mark.parametrize("missing", ["base_url", "allowed_users"])
+def test_server_requires_base_url_and_users(tmp_path, missing):
+    lines = [ln for ln in SERVER.splitlines() if not ln.startswith(missing)]
+    with pytest.raises(ConfigError, match=missing):
+        load_config(write(tmp_path, MINIMAL_TOML + "\n".join(lines)))
+
+
+def test_notes_source_of(tmp_path):
+    notes = '[[source]]\nname = "{}"\ncollection = "notes"\npath = "/n/{}"\n'
+    with pytest.raises(ConfigError, match="notes"):
+        notes_source_of(load_config(write(tmp_path, MINIMAL_TOML)))
+    one = load_config(write(tmp_path, MINIMAL_TOML + notes.format("vault", "v")))
+    assert notes_source_of(one).name == "vault"
+    two = MINIMAL_TOML + notes.format("a", "a") + notes.format("b", "b")
+    with pytest.raises(ConfigError, match="notes_source"):
+        notes_source_of(load_config(write(tmp_path, two)))
+    chosen = load_config(write(tmp_path, two + '[server]\nbase_url = "https://belay.example.com"\nallowed_users = ["x"]\nnotes_source = "b"\n'))
+    assert notes_source_of(chosen).name == "b"
