@@ -20,20 +20,24 @@ class GitAuth:
     def __init__(self, token_file: Path | None, workdir: Path):
         self.workdir = Path(workdir)
         self.token = ""
+        self.script: Path | None = None
         if token_file:
             try:
                 self.token = Path(token_file).read_text().strip()
             except OSError as e:
                 raise GitError(f"cannot read token file {token_file}: {e.strerror}") from e
+        if self.token:
+            self.workdir.mkdir(parents=True, exist_ok=True)
+            tmp = self.workdir / f".askpass.{os.getpid()}.tmp"
+            tmp.write_text(ASKPASS)
+            tmp.chmod(0o700)
+            self.script = self.workdir / "askpass.sh"
+            os.replace(tmp, self.script)
 
     def env(self) -> dict[str, str]:
         env = {"GIT_TERMINAL_PROMPT": "0"}
-        if self.token:
-            self.workdir.mkdir(parents=True, exist_ok=True)
-            script = self.workdir / "askpass.sh"
-            script.write_text(ASKPASS)
-            script.chmod(0o700)
-            env["GIT_ASKPASS"] = str(script)
+        if self.script:
+            env["GIT_ASKPASS"] = str(self.script)
             env["BELAY_GIT_TOKEN"] = self.token
         return env
 
@@ -43,7 +47,7 @@ class GitAuth:
 
 def _git(auth: GitAuth, *args: str) -> str:
     try:
-        proc = subprocess.run(["git", *args], capture_output=True, env={**os.environ, **auth.env()})
+        proc = subprocess.run(["git", "-c", "credential.helper=", *args], capture_output=True, env={**os.environ, **auth.env()})
     except OSError as e:
         raise GitError(auth.scrub(f"git: {e}")) from e
     if proc.returncode != 0:

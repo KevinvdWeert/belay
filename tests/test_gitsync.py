@@ -126,3 +126,36 @@ def test_git_errors_are_scrubbed(tmp_path):
         ensure_clone(src, auth)
     assert TOKEN not in str(e.value) and "***" in str(e.value)
     assert auth.scrub(f"fatal: {TOKEN}") == "fatal: ***"
+
+
+def test_askpass_written_once_and_not_rewritten(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text(TOKEN)
+    auth = GitAuth(token_file, tmp_path / "auth")
+    first = auth.env()
+    script = Path(first["GIT_ASKPASS"])
+    before = script.stat()
+    second = auth.env()
+    after = script.stat()
+    assert first == second
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+    assert after.st_mode & 0o777 == 0o700 and "SECRETVALUE" not in script.read_text()
+    assert [p.name for p in script.parent.iterdir()] == ["askpass.sh"]
+
+
+def test_every_git_call_disables_credential_helper(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"abc\trefs/heads/main\n", stderr=b"")
+
+    monkeypatch.setattr(gitsync.subprocess, "run", fake_run)
+    auth = GitAuth(None, tmp_path)
+    src = SourceConfig(name="x", collection="code", branch="main", path=tmp_path / "x.git", url="https://example.com/r")
+    remote_head(src.url, "main", auth)
+    ensure_clone(src, auth)
+    monkeypatch.setattr(gitsync, "head", lambda *a: "abc")
+    gitsync.fetch_branch(src, auth)
+    assert len(seen) == 3
+    assert all(a[:3] == ["git", "-c", "credential.helper="] for a in seen)
