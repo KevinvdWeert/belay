@@ -15,7 +15,7 @@ from belay.transcripts import Session
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MIN_PROMPT = 20
-MAX_EDITED = 5
+MAX_EXPECT = 3
 NOISE_PREFIXES = ("<", "[Request interrupted", "This session is being continued", "Caveat:")
 PASTED = re.compile(r"<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 IMAGE = re.compile(r"\[Image #\d+\]")
@@ -87,14 +87,9 @@ def draft_eval(sessions: Iterable[Session], cfg: Config, limit: int = 40) -> lis
         cwd = Path(session.cwd or "/")
         prompt: str | None = None
         edited: list[tuple[str, str]] = []
-        for turn in [*session.turns, None]:
-            if turn is None or turn.user_text is not None:
-                if prompt:
-                    if 0 < len(edited) <= MAX_EDITED:
-                        name = Counter(src for src, _ in edited).most_common(1)[0][0]
-                        items.append(EvalItem(prompt, [rel for src, rel in edited if src == name], name))
-                    break
-                prompt = clean_prompt(turn.user_text) if turn else None
+        for turn in session.turns:
+            if turn.user_text is not None:
+                prompt = prompt or clean_prompt(turn.user_text)
                 continue
             for call in turn.tool_calls:
                 fp = call.input.get("file_path") or call.input.get("notebook_path")
@@ -103,4 +98,7 @@ def draft_eval(sessions: Iterable[Session], cfg: Config, limit: int = 40) -> lis
                 hit = locate(cwd / fp)
                 if hit and hit not in edited:
                     edited.append(hit)
+        if prompt and edited:
+            name = Counter(src for src, _ in edited).most_common(1)[0][0]
+            items.append(EvalItem(prompt, [rel for src, rel in edited if src == name][:MAX_EXPECT], name))
     return list(reversed(items))[:limit]

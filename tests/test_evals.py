@@ -106,14 +106,14 @@ def test_draft_eval_strips_pasted_blocks_and_image_markers(make_repo):
     assert [i.q for i in draft_eval([s], cfg_for(r))] == ["fix this layout shift  on mobile"]
 
 
-def test_draft_eval_skips_broad_changes(make_repo):
+def test_draft_eval_keeps_the_first_three_edited_files(make_repo):
     r = make_repo()
     for i in range(7):
         r.write(f"src/m{i}.py", "x\n")
     r.commit("1")
     s = session(str(r.path), Turn("rename the helper across the whole codebase", None, []),
                 *[edit(f"{r.path}/src/m{i}.py") for i in range(7)])
-    assert draft_eval([s], cfg_for(r)) == []
+    assert draft_eval([s], cfg_for(r))[0].expect == ["src/m0.py", "src/m1.py", "src/m2.py"]
 
 
 def test_draft_eval_newest_first_and_limit(make_repo):
@@ -154,11 +154,11 @@ def test_draft_eval_uses_only_the_first_prompt_of_a_session(make_repo):
     r = make_repo(); r.write("src/a.py", "x\n"); r.write("src/b.py", "y\n"); r.commit("1")
     s = session(str(r.path), Turn("add caching to the module a loader", None, []), edit(f"{r.path}/src/a.py"),
                 Turn("ok looks good, now go on with point two", None, []), edit(f"{r.path}/src/b.py"))
-    assert [i.q for i in draft_eval([s], cfg_for(r))] == ["add caching to the module a loader"]
+    assert draft_eval([s], cfg_for(r)) == [EvalItem("add caching to the module a loader", ["src/a.py", "src/b.py"], "repo")]
 
 
-def test_draft_eval_first_prompt_without_edits_gives_nothing(make_repo):
+def test_draft_eval_counts_edits_after_follow_ups(make_repo):
     r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
-    s = session(str(r.path), Turn("explain how the module a loader works", None, []), read(f"{r.path}/src/a.py"),
-                Turn("ok then change the loader to cache results", None, []), edit(f"{r.path}/src/a.py"))
-    assert draft_eval([s], cfg_for(r)) == []
+    s = session(str(r.path), Turn("the module a loader is slow on big inputs", None, []), read(f"{r.path}/src/a.py"),
+                Turn("ok go ahead", None, []), edit(f"{r.path}/src/a.py"))
+    assert [i.expect for i in draft_eval([s], cfg_for(r))] == [["src/a.py"]]
