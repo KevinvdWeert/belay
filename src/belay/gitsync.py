@@ -26,6 +26,8 @@ class GitAuth:
                 self.token = Path(token_file).read_text().strip()
             except OSError as e:
                 raise GitError(f"cannot read token file {token_file}: {e.strerror}") from e
+            if not self.token:
+                raise GitError(f"{token_file}: token file is empty")
         if self.token:
             self.workdir.mkdir(parents=True, exist_ok=True)
             tmp = self.workdir / f".askpass.{os.getpid()}.tmp"

@@ -184,3 +184,12 @@ def test_poll_clone_and_fetch_run_under_lock(make_repo, make_remote, tmp_path, m
     sy.poll_once()
     assert ("fetch", True) in held
     assert held and all(locked for _, locked in held)
+
+
+@pytest.mark.parametrize("content", ["", "  \n\t\n"])
+def test_empty_token_file_is_rejected(tmp_path, content):
+    token_file = tmp_path / "token"
+    token_file.write_text(content)
+    with pytest.raises(GitError) as e:
+        GitAuth(token_file, tmp_path / "auth")
+    assert str(e.value) == f"{token_file}: token file is empty"
