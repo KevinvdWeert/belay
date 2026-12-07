@@ -59,7 +59,8 @@ def _commit(src: SourceConfig, auth: GitAuth, head: str, author: str, path: str,
 
 
 def _push(src: SourceConfig, auth: GitAuth, commit: str) -> None:
-    _git(auth, "-C", str(src.path), "push", src.url, f"{commit}:refs/heads/{src.branch}")
+    _git(auth, "-C", str(src.path), "push", src.url, f"{commit}:refs/heads/{src.branch}",
+         env={"LC_ALL": "C"})
 
 
 def _rejected(e: GitError) -> bool:
@@ -88,6 +89,9 @@ def save_note(src: SourceConfig, auth: GitAuth, author: str, title: str, body: s
                 raise GitError(auth.scrub(f"{src.name}: push rejected after {RETRIES} retries: {e}")) from e
             head = fetch_branch(src, auth)
             continue
-        _git(auth, "-C", str(src.path), "update-ref", f"refs/heads/{src.branch}", commit, head)
+        try:
+            _git(auth, "-C", str(src.path), "update-ref", f"refs/heads/{src.branch}", commit, head)
+        except GitError:
+            pass
         return path
     raise AssertionError("unreachable")

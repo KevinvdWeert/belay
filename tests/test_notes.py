@@ -135,13 +135,47 @@ def test_save_note_gives_up_after_retries(make_repo, make_remote, tmp_path, monk
     assert len(calls) == 4
 
 
-def test_save_note_other_push_failure_raises_immediately(make_repo, make_remote, tmp_path):
+def test_save_note_other_push_failure_raises_immediately(make_repo, make_remote, tmp_path, monkeypatch):
     r, remote, src, auth = setup(make_repo, make_remote, tmp_path)
-    notes.ensure_clone(src, auth)
-    bad = SourceConfig(name="vault", collection="notes", branch="main", path=src.path,
-                       url=str(tmp_path / "missing.git"))
-    with pytest.raises(GitError):
-        save_note(bad, auth, AUTHOR, "X", "body", day=DAY)
+    calls = []
+
+    def denied(*a, **k):
+        calls.append(1)
+        raise GitError("remote: permission denied")
+
+    monkeypatch.setattr(notes, "_push", denied)
+    with pytest.raises(GitError, match="permission denied"):
+        save_note(src, auth, AUTHOR, "X", "body", day=DAY)
+    assert len(calls) == 1
+
+
+def test_save_note_succeeds_when_local_ref_update_fails(make_repo, make_remote, tmp_path, monkeypatch):
+    r, remote, src, auth = setup(make_repo, make_remote, tmp_path)
+    real_git = notes._git
+
+    def flaky(auth, *args, **kw):
+        if "update-ref" in args:
+            raise GitError("cannot lock ref")
+        return real_git(auth, *args, **kw)
+
+    monkeypatch.setattr(notes, "_git", flaky)
+    path = save_note(src, auth, AUTHOR, "X", "body", day=DAY)
+    assert path in tree(remote)
+
+
+def test_push_runs_with_c_locale(make_repo, make_remote, tmp_path, monkeypatch):
+    r, remote, src, auth = setup(make_repo, make_remote, tmp_path)
+    real_git = notes._git
+    envs = []
+
+    def spy(auth, *args, **kw):
+        if "push" in args:
+            envs.append(kw.get("env"))
+        return real_git(auth, *args, **kw)
+
+    monkeypatch.setattr(notes, "_git", spy)
+    save_note(src, auth, AUTHOR, "X", "body", day=DAY)
+    assert envs == [{"LC_ALL": "C"}]
 
 
 def test_save_note_without_url(tmp_path):
