@@ -1,0 +1,20 @@
+[Unit]
+Description=Belay MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=belay
+WorkingDirectory=/opt/belay
+ExecStart=/opt/belay/.venv/bin/belay --config /etc/belay/belay.toml serve
+Environment=FASTEMBED_CACHE_PATH=/srv/belay/models
+Nice=10
+MemoryMax=450M
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/belay
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

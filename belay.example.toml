@@ -13,6 +13,13 @@ branch = "main"
 path = "~/Projects/api-server"
 url = "https://github.com/you/api-server.git"
 
+# Server sources use a clone URL and no path; Belay clones them under data_dir/repos/.
+# [[source]]
+# name = "api-server"
+# collection = "code"
+# branch = "main"
+# url = "https://github.com/you/api-server.git"
+
 [[source]]
 name = "vault"
 collection = "notes"
@@ -28,6 +35,7 @@ url = "https://github.com/you/vault.git"
 # github_token_file = "~/.config/belay/github-token"
 # oauth_client_id = "your-github-oauth-client-id"
 # oauth_client_secret_file = "~/.config/belay/oauth-secret"
+# jwt_key_file must hold a long random key, e.g. secrets.token_urlsafe(48)
 # jwt_key_file = "~/.config/belay/jwt-key"
 # allowed_users = ["your-github-login"]
 # notes_source = "vault"

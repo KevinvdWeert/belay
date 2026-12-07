@@ -102,12 +102,67 @@ Add a line like this to your `CLAUDE.md`:
 Before exploring a repo with grep, cat or find, use belay search to find the file and lines.
 ```
 
-## Roadmap
+## Run the server
 
-Next is the server: an MCP endpoint (`search`, `read_lines`, `save_note`,
-`sources`) behind GitHub login, git polling for new commits, and setup notes
-for running it under systemd behind nginx, so the same index works as a
-custom connector in claude.ai, the Claude phone app and Claude Code.
+`belay serve` is an MCP endpoint behind GitHub login. It polls git for new
+commits and exposes `search`, `read_lines`, `save_note` and `sources`, so the
+same index works in claude.ai, the Claude phone app and Claude Code. Only
+logins in `allowed_users` get in; everyone else gets HTTP 401.
+
+1. Create a GitHub OAuth App with the callback
+   `https://<host>/auth/callback`. Save the client secret to a file.
+2. Create a fine-grained token with Contents read on the code repos and
+   Contents read/write on the vault. Org repos may need approval from an
+   owner. Save it to a file.
+3. Make a JWT key file. It must be long and random:
+
+   ```sh
+   python -c "import secrets; print(secrets.token_urlsafe(48))" > jwt-key
+   chmod 600 jwt-key
+   ```
+
+4. On the server, install and fetch the model:
+
+   ```sh
+   uv sync
+   uv run belay --config /etc/belay/belay.toml prefetch
+   ```
+
+5. Fill in the `[server]` block of the config (see `belay.example.toml`).
+   Sources on the server use `url` (HTTPS) instead of `path`. They are
+   cloned under `data_dir/repos/`.
+6. Optional: build the index on your laptop and copy `belay.db` into
+   `data_dir` so the server does not embed everything itself.
+7. Run a first sync:
+
+   ```sh
+   uv run belay --config /etc/belay/belay.toml sync
+   ```
+
+8. Install the service, then nginx and TLS:
+
+   ```sh
+   sudo cp deploy/belay.service /etc/systemd/system/
+   sudo systemctl enable --now belay
+   sudo cp deploy/nginx-belay.conf.example /etc/nginx/sites-available/belay
+   sudo ln -s /etc/nginx/sites-available/belay /etc/nginx/sites-enabled/
+   sudo certbot --nginx -d belay.example.com
+   ```
+
+   Edit the host name in the nginx file first. The unit runs with
+   `Nice=10` and `MemoryMax=450M`.
+
+Add the connector in claude.ai under Settings → Connectors → Add custom
+connector, with the URL `https://<host>/mcp`. It then also appears in the
+phone app.
+
+For Claude Code:
+
+```sh
+claude mcp add --transport http belay --scope user https://<host>/mcp
+```
+
+Then run `/mcp` in Claude Code and log in.
 
 ## License
 
