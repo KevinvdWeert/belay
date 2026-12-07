@@ -46,3 +46,25 @@ def test_head_of_missing_repo_raises(tmp_path):
 def test_paths_with_spaces_and_unicode(make_repo):
     r = make_repo(); r.write("Notes/Één idee.md", "x"); r.commit("1")
     assert list_files(r.path, "main") == ["Notes/Één idee.md"]
+
+
+def test_missing_path_with_one_space_is_none(make_repo):
+    r = make_repo(); r.write("Daily notes/x.md", "x"); r.commit("1")
+    with BlobReader(r.path) as b:
+        assert b.read("main", "Daily notes/gone.md") is None
+        assert b.read("main", "Daily notes/x.md") == b"x"
+
+
+def test_size_without_reading(make_repo):
+    r = make_repo(); r.write("a.txt", "hello"); r.commit("1")
+    with BlobReader(r.path) as b:
+        assert b.size("main", "a.txt") == 5 and b.size("main", "Daily notes/nope") is None
+
+
+def test_dead_cat_file_raises(make_repo):
+    r = make_repo(); r.write("a.txt", "x"); r.commit("1")
+    b = BlobReader(r.path).__enter__()
+    b.proc.kill(); b.proc.wait()
+    with pytest.raises(GitError):
+        b.read("main", "a.txt")
+    b.__exit__(None, None, None)

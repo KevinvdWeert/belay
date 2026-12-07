@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 
@@ -38,31 +39,59 @@ def changed_files(repo: Path, old: str, new: str) -> list[str]:
     return _split(_git(repo, "diff", "--name-only", "-z", "--no-renames", old, new))
 
 
+HEADER = re.compile(rb"^[0-9a-f]{40,64} (\S+) (\d+)$")
+
+
 class BlobReader:
     def __init__(self, repo: Path):
         self.repo = repo
         self.proc: subprocess.Popen | None = None
+        self.check: subprocess.Popen | None = None
+
+    def _spawn(self, mode: str) -> subprocess.Popen:
+        return subprocess.Popen(["git", "-C", str(self.repo), "cat-file", mode],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def __enter__(self) -> "BlobReader":
-        self.proc = subprocess.Popen(["git", "-C", str(self.repo), "cat-file", "--batch"],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.proc = self._spawn("--batch")
         return self
 
     def __exit__(self, *exc) -> None:
-        if self.proc:
-            self.proc.stdin.close()
-            self.proc.wait()
-            self.proc = None
+        for proc in (self.proc, self.check):
+            if proc:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.wait()
+        self.proc = self.check = None
+
+    def _ask(self, proc: subprocess.Popen, ref: str, path: str) -> tuple[bytes, int] | None:
+        try:
+            proc.stdin.write(f"{ref}:{path}\n".encode("utf-8", "surrogateescape"))
+            proc.stdin.flush()
+        except OSError as e:
+            raise GitError(f"git cat-file in {self.repo} stopped: {e}") from e
+        line = proc.stdout.readline()
+        if not line:
+            raise GitError(f"git cat-file in {self.repo} stopped")
+        m = HEADER.match(line.rstrip(b"\n"))
+        if not m:
+            return None
+        return m.group(1), int(m.group(2))
+
+    def size(self, ref: str, path: str) -> int | None:
+        if self.check is None:
+            self.check = self._spawn("--batch-check")
+        info = self._ask(self.check, ref, path)
+        return info[1] if info and info[0] == b"blob" else None
 
     def read(self, ref: str, path: str) -> bytes | None:
         assert self.proc, "use BlobReader as a context manager"
-        self.proc.stdin.write(f"{ref}:{path}\n".encode("utf-8", "surrogateescape"))
-        self.proc.stdin.flush()
-        header = self.proc.stdout.readline().split()
-        if len(header) != 3 or header[1] != b"blob":
-            if len(header) == 3:
-                self.proc.stdout.read(int(header[2]) + 1)
+        info = self._ask(self.proc, ref, path)
+        if info is None:
             return None
-        data = self.proc.stdout.read(int(header[2]))
+        kind, size = info
+        data = self.proc.stdout.read(size)
         self.proc.stdout.read(1)
-        return data
+        return data if kind == b"blob" else None
