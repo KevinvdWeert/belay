@@ -14,6 +14,7 @@ MemoryMax=450M
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict
+ProtectHome=read-only
 ReadWritePaths=/srv/belay
 PrivateTmp=yes
 

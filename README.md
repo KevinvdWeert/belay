@@ -130,7 +130,7 @@ logins in `allowed_users` get in; everyone else gets HTTP 401.
 4. Make a JWT key file. It must be long and random:
 
    ```sh
-   python -c "import secrets; print(secrets.token_urlsafe(48))" | sudo tee /etc/belay/jwt-key
+   sudo sh -c 'umask 037; python3 -c "import secrets; print(secrets.token_urlsafe(48))" > /etc/belay/jwt-key'
    ```
 
    Then lock the secrets down:
