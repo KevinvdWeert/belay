@@ -13,6 +13,8 @@ def test_unit_has_limits_and_no_hostname():
     unit = (DEPLOY / "belay.service").read_text()
     assert "MemoryMax=" in unit
     assert "Nice=" in unit
+    assert "Environment=HOME=/srv/belay" in unit
+    assert "Environment=FASTEMBED_CACHE_PATH=/srv/belay/models" in unit
     assert hosts(unit) == []
 
 

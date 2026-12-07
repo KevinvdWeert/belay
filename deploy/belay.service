@@ -7,6 +7,7 @@ Wants=network-online.target
 User=belay
 WorkingDirectory=/opt/belay
 ExecStart=/opt/belay/.venv/bin/belay --config /etc/belay/belay.toml serve
+Environment=HOME=/srv/belay
 Environment=FASTEMBED_CACHE_PATH=/srv/belay/models
 Nice=10
 MemoryMax=450M

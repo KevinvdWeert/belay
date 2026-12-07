@@ -109,37 +109,61 @@ commits and exposes `search`, `read_lines`, `save_note` and `sources`, so the
 same index works in claude.ai, the Claude phone app and Claude Code. Only
 logins in `allowed_users` get in; everyone else gets HTTP 401.
 
-1. Create a GitHub OAuth App with the callback
-   `https://<host>/auth/callback`. Save the client secret to a file.
-2. Create a fine-grained token with Contents read on the code repos and
+1. Create the user and directories. The `belay` user writes `/srv/belay`
+   and reads `/etc/belay`:
+
+   ```sh
+   sudo useradd --system --home-dir /srv/belay --shell /usr/sbin/nologin belay
+   sudo mkdir -p /opt/belay /srv/belay /etc/belay
+   sudo git clone https://github.com/you/belay.git /opt/belay
+   sudo chown -R belay: /opt/belay /srv/belay
+   sudo chown root:belay /etc/belay
+   sudo chmod 750 /etc/belay
+   ```
+
+2. Create a GitHub OAuth App with the callback
+   `https://<host>/auth/callback`. Save the client secret to
+   `/etc/belay/oauth-secret`.
+3. Create a fine-grained token with Contents read on the code repos and
    Contents read/write on the vault. Org repos may need approval from an
-   owner. Save it to a file.
-3. Make a JWT key file. It must be long and random:
+   owner. Save it to `/etc/belay/github-token`.
+4. Make a JWT key file. It must be long and random:
 
    ```sh
-   python -c "import secrets; print(secrets.token_urlsafe(48))" > jwt-key
-   chmod 600 jwt-key
+   python -c "import secrets; print(secrets.token_urlsafe(48))" | sudo tee /etc/belay/jwt-key
    ```
 
-4. On the server, install and fetch the model:
+   Then lock the secrets down:
 
    ```sh
-   uv sync
-   uv run belay --config /etc/belay/belay.toml prefetch
+   sudo chown root:belay /etc/belay/oauth-secret /etc/belay/github-token /etc/belay/jwt-key
+   sudo chmod 640 /etc/belay/oauth-secret /etc/belay/github-token /etc/belay/jwt-key
    ```
 
-5. Fill in the `[server]` block of the config (see `belay.example.toml`).
-   Sources on the server use `url` (HTTPS) instead of `path`. They are
-   cloned under `data_dir/repos/`.
-6. Optional: build the index on your laptop and copy `belay.db` into
-   `data_dir` so the server does not embed everything itself.
-7. Run a first sync:
+5. Write `/etc/belay/belay.toml` from `belay.example.toml`. Set
+   `data_dir = "/srv/belay"`, fill in the `[server]` block and point the
+   file settings at `/etc/belay/`. Sources on the server use `url` (HTTPS)
+   instead of `path`. They are cloned under `data_dir/repos/`.
+6. Install and fetch the model and grammars, as the `belay` user with the
+   same environment the service uses:
 
    ```sh
-   uv run belay --config /etc/belay/belay.toml sync
+   cd /opt/belay && sudo -u belay uv sync
+   sudo -u belay env HOME=/srv/belay FASTEMBED_CACHE_PATH=/srv/belay/models \
+     /opt/belay/.venv/bin/belay --config /etc/belay/belay.toml prefetch
    ```
 
-8. Install the service, then nginx and TLS:
+7. Optional: build the index on your laptop and copy `belay.db` into
+   `/srv/belay` (owned by `belay`) so the server does not embed everything
+   itself.
+8. Run a first sync:
+
+   ```sh
+   sudo -u belay env HOME=/srv/belay FASTEMBED_CACHE_PATH=/srv/belay/models \
+     /opt/belay/.venv/bin/belay --config /etc/belay/belay.toml sync
+   ```
+
+9. Install the service, then nginx and TLS:
 
    ```sh
    sudo cp deploy/belay.service /etc/systemd/system/
