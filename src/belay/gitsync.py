@@ -45,9 +45,10 @@ class GitAuth:
         return text.replace(self.token, "***") if self.token else text
 
 
-def _git(auth: GitAuth, *args: str) -> str:
+def _git(auth: GitAuth, *args: str, input: bytes | None = None, env: dict[str, str] | None = None) -> str:
     try:
-        proc = subprocess.run(["git", "-c", "credential.helper=", *args], capture_output=True, env={**os.environ, **auth.env()})
+        proc = subprocess.run(["git", "-c", "credential.helper=", *args], capture_output=True, input=input,
+                              env={**os.environ, **auth.env(), **(env or {})})
     except OSError as e:
         raise GitError(auth.scrub(f"git: {e}")) from e
     if proc.returncode != 0:
