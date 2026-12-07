@@ -3,7 +3,7 @@ from pathlib import PurePosixPath
 import tree_sitter
 import tree_sitter_language_pack
 
-from belay.chunking.model import Chunk
+from belay.chunking.model import Chunk, split_lines
 from belay.chunking.windows import window_chunks
 
 LANGUAGES = {
@@ -91,7 +91,7 @@ def _span(lines: list[str], path: str, lang: str, start: int, end: int, symbol: 
 
 
 def chunk_code(path: str, content: str) -> list[Chunk]:
-    lines = content.splitlines()
+    lines = split_lines(content)
     lang = language_for(path)
     fallback = lang or PurePosixPath(path).suffix.lstrip(".").lower() or "text"
     parser = _parser(lang) if lang else None

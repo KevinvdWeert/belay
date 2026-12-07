@@ -44,3 +44,31 @@ def test_markdown_level_four_heading_stays_in_parent():
 
 def test_empty_note_has_no_chunks():
     assert chunk_markdown("a.md", "") == []
+
+
+def test_four_backtick_fence_holds_inner_fence_and_hash():
+    note = "# A\n````md\n```bash\n# fake heading\n```\n````\n## B\nx\n"
+    assert [c.symbol for c in chunk_markdown("a.md", note)] == ["A", "A > B"]
+
+
+def test_fence_with_info_string_does_not_close():
+    note = "# A\n```\n```python\n# not a heading\n```\n## B\nx\n"
+    cs = chunk_markdown("a.md", note)
+    assert [c.symbol for c in cs] == ["A", "A > B"] and cs[1].start_line == 6
+
+
+def test_scalar_and_null_tags():
+    assert chunk_markdown("a.md", "---\ntags: 2024\n---\nx\n")[0].tags == ["2024"]
+    assert chunk_markdown("a.md", "---\ntags: [a, null]\n---\nx\n")[0].tags == ["a"]
+
+
+def test_long_section_is_windowed():
+    note = "# Long\n" + "".join(f"line {i}\n" for i in range(200))
+    cs = chunk_markdown("a.md", note)
+    assert len(cs) == 4 and all(c.symbol == "Long" for c in cs)
+    assert cs[0].text.splitlines()[0] == "a > Long" and cs[1].start_line == 51
+
+
+def test_line_numbers_ignore_form_feed():
+    cs = chunk_markdown("a.md", "# A\nx\x0cy\n## B\nz\n")
+    assert cs[1].start_line == 3

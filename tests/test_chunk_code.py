@@ -63,3 +63,14 @@ def test_broken_source_still_chunks():
 def test_chunk_file_dispatches_markdown():
     assert chunk_file("n.md", "# A\nx\n")[0].lang == "markdown"
     assert chunk_file("a.py", "x = 1\n")[0].lang == "python"
+
+
+def test_code_line_numbers_ignore_form_feed():
+    src = "x = 1\x0c\n\n\ndef f():\n    return 2\n"
+    [c] = [c for c in chunk_code("a.py", src) if c.symbol == "f"]
+    assert c.start_line == 4 and c.body == "def f():\n    return 2"
+
+
+def test_crlf_lines_are_stripped():
+    [c] = chunk_code("a.py", "def f():\r\n    return 2\r\n")
+    assert c.body == "def f():\n    return 2"
