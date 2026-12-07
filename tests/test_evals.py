@@ -59,30 +59,69 @@ def cfg_for(repo) -> Config:
         SourceConfig(name="repo", collection="code", branch="main", path=repo.path, url=None)])
 
 
-def test_draft_eval_maps_reads_to_source_paths(make_repo):
+def edit(path: str, name: str = "Edit") -> Turn:
+    return Turn(None, None, [ToolCall(name, {"file_path": path}, 10)])
+
+
+def test_draft_eval_maps_edits_to_source_paths(make_repo):
     r = make_repo(); r.write("src/a.py", "x = 1\n"); r.write("src/b.py", "y\n"); r.commit("1")
     s = session(str(r.path),
-                Turn("how does the a module compute x?", None, []), read(f"{r.path}/src/a.py"),
-                Turn(None, None, [ToolCall("Edit", {"file_path": f"{r.path}/src/b.py"}, 5),
-                                  ToolCall("Read", {"file_path": f"{r.path}/notes.txt"}, 5)]))
-    assert draft_eval([s], cfg_for(r)) == [EvalItem("how does the a module compute x?", ["src/a.py", "src/b.py"], "repo")]
+                Turn("make the a module compute x twice", None, []), read(f"{r.path}/src/b.py"),
+                edit(f"{r.path}/src/a.py"),
+                Turn(None, None, [ToolCall("Write", {"file_path": f"{r.path}/notes.txt"}, 5),
+                                  ToolCall("MultiEdit", {"file_path": "src/b.py"}, 5)]))
+    assert draft_eval([s], cfg_for(r)) == [EvalItem("make the a module compute x twice", ["src/a.py", "src/b.py"], "repo")]
 
 
-def test_draft_eval_drops_prompts_without_files(make_repo, tmp_path):
+def test_draft_eval_maps_by_file_not_by_cwd(make_repo, tmp_path):
     r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
-    s = session(str(r.path), Turn("short", None, []), read(f"{r.path}/src/a.py"),
-                Turn("a long prompt with nothing read afterwards", None, []))
-    outside = session(str(tmp_path), Turn("prompt in a directory that is no source", None, []),
-                      read(f"{r.path}/src/a.py"))
-    assert draft_eval([s, outside], cfg_for(r)) == []
+    s = session("/", Turn("fix the rounding bug in module a please", None, []), edit(f"{r.path}/src/a.py"))
+    assert [i.expect for i in draft_eval([s], cfg_for(r))] == [["src/a.py"]]
+
+
+def test_draft_eval_drops_prompts_without_edits(make_repo, tmp_path):
+    r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
+    s = session(str(r.path), Turn("short", None, []), edit(f"{r.path}/src/a.py"),
+                Turn("a long prompt where claude only read things", None, []), read(f"{r.path}/src/a.py"))
+    assert draft_eval([s], cfg_for(r)) == []
+
+
+@pytest.mark.parametrize("prompt", [
+    "<command-name>/compact</command-name> lots of text after it",
+    "[Request interrupted by user for tool use] and more text",
+    "This session is being continued from a previous conversation that ran out of context.",
+    "<pasted_content id=\"x\">a very long pasted log that is not a request</pasted_content>",
+    "[Image #1] [Image #2]",
+])
+def test_draft_eval_skips_noise_prompts(make_repo, prompt):
+    r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
+    s = session(str(r.path), Turn(prompt, None, []), edit(f"{r.path}/src/a.py"))
+    assert draft_eval([s], cfg_for(r)) == []
+
+
+def test_draft_eval_strips_pasted_blocks_and_image_markers(make_repo):
+    r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
+    prompt = "[Image #1] fix this layout shift <pasted_content id=\"x\">log</pasted_content> on mobile"
+    s = session(str(r.path), Turn(prompt, None, []), edit(f"{r.path}/src/a.py"))
+    assert [i.q for i in draft_eval([s], cfg_for(r))] == ["fix this layout shift  on mobile"]
+
+
+def test_draft_eval_skips_broad_changes(make_repo):
+    r = make_repo()
+    for i in range(7):
+        r.write(f"src/m{i}.py", "x\n")
+    r.commit("1")
+    s = session(str(r.path), Turn("rename the helper across the whole codebase", None, []),
+                *[edit(f"{r.path}/src/m{i}.py") for i in range(7)])
+    assert draft_eval([s], cfg_for(r)) == []
 
 
 def test_draft_eval_newest_first_and_limit(make_repo):
     r = make_repo(); r.write("src/a.py", "x\n"); r.commit("1")
-    older = session(str(r.path), Turn("first question about module a", None, []), read(f"{r.path}/src/a.py"))
-    newer = session(str(r.path), Turn("second question about module a", None, []), read(f"{r.path}/src/a.py"))
+    older = session(str(r.path), Turn("first change to module a", None, []), edit(f"{r.path}/src/a.py"))
+    newer = session(str(r.path), Turn("second change to module a", None, []), edit(f"{r.path}/src/a.py"))
     items = draft_eval([older, newer], cfg_for(r), limit=1)
-    assert [i.q for i in items] == ["second question about module a"]
+    assert [i.q for i in items] == ["second change to module a"]
 
 
 def test_eval_cli_exit_code_below_min(make_repo, tmp_path, capsys, monkeypatch):
@@ -102,7 +141,7 @@ def test_eval_cli_exit_code_below_min(make_repo, tmp_path, capsys, monkeypatch):
 
 def test_eval_draft_cli_writes_yaml(make_repo, tmp_path, monkeypatch):
     r = make_repo("api"); r.write("src/a.py", "x\n"); r.commit("1")
-    s = session(str(r.path), Turn("question about module a here", None, []), read(f"{r.path}/src/a.py"))
+    s = session(str(r.path), Turn("question about module a here", None, []), edit(f"{r.path}/src/a.py"))
     monkeypatch.setattr(belay.cli, "iter_sessions", lambda **kw: iter([s]))
     cfg = tmp_path / "belay.toml"
     cfg.write_text(f'data_dir = "{tmp_path / "d"}"\n[[source]]\nname = "api"\ncollection = "code"\npath = "{r.path}"\n')

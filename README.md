@@ -81,7 +81,7 @@ Write questions you would really ask, with the files that answer them:
 Then run `uv run belay eval questions.yaml`. It prints `recall@5` and every
 miss, and exits non-zero below `--min` (default 0.8). `uv run belay
 eval-draft --out draft.yaml` drafts questions from your Claude Code history:
-your prompts, paired with the files Claude then read or edited. Review the
+your prompts, paired with the files Claude then edited (up to five). Skim the
 draft by hand before you trust it. Keep the question file out of the indexed
 sources (add it to `deny`, or keep it uncommitted), or every question finds
 itself. `evals/example.yaml` holds eight questions about Belay's own code;
