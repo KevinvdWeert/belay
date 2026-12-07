@@ -9,7 +9,7 @@ from belay.evals import draft_eval, load_eval, run_eval, save_eval
 from belay.index import Indexer
 from belay.report import build_report
 from belay.search import format_hits, search
-from belay.store import Store, StoreError
+from belay.store import SourceStats, Store, StoreError
 from belay.transcripts import iter_sessions
 
 
@@ -43,6 +43,13 @@ def cmd_search(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def format_sources(stats: list[SourceStats]) -> str:
+    rows = [("source", "collection", "files", "chunks", "branch", "commit", "indexed")]
+    rows += [(s.name, s.collection, str(s.files), str(s.chunks), s.branch, s.commit[:7], s.indexed_at) for s in stats]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths)).rstrip() for r in rows)
+
+
 def cmd_sources(cfg: Config, args: argparse.Namespace) -> int:
     if not cfg.db_path.exists():
         print("No index yet: run belay index")
@@ -52,11 +59,7 @@ def cmd_sources(cfg: Config, args: argparse.Namespace) -> int:
         stats = store.stats()
     finally:
         store.close()
-    rows = [("source", "collection", "files", "chunks", "branch", "commit", "indexed")]
-    rows += [(s.name, s.collection, str(s.files), str(s.chunks), s.branch, s.commit[:7], s.indexed_at) for s in stats]
-    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
-    for r in rows:
-        print("  ".join(v.ljust(w) for v, w in zip(r, widths)).rstrip())
+    print(format_sources(stats))
     return 0
 
 

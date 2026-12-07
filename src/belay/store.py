@@ -81,9 +81,9 @@ def fts_query(query: str) -> str:
 
 
 class Store:
-    def __init__(self, path: Path, dim: int | None = None):
+    def __init__(self, path: Path, dim: int | None = None, threads: bool = False):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, check_same_thread=not threads)
         self.db.enable_load_extension(True)
         sqlite_vec.load(self.db)
         self.db.enable_load_extension(False)
