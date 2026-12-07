@@ -1,3 +1,5 @@
+import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -45,3 +47,26 @@ def make_repo(tmp_path):
     def factory(name: str = "repo") -> RepoHelper:
         return RepoHelper(tmp_path / name)
     return factory
+
+
+class FakeEmbedder:
+    def __init__(self, dim: int = 8):
+        self.name = "fake"
+        self.dim = dim
+        self.calls = 0
+
+    def _vec(self, text: str) -> list[float]:
+        v = [0.0] * self.dim
+        for word in re.findall(r"\w+", text.lower()):
+            h = int(hashlib.md5(word.encode()).hexdigest(), 16)
+            v[h % self.dim] += 1.0
+        if not any(v):
+            v[0] = 1.0
+        return v
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vec(text)
