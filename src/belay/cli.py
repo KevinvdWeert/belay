@@ -1,11 +1,13 @@
 import argparse
 import sys
+from datetime import date
 from pathlib import Path
 
 from belay.config import Config, ConfigError, default_config_path, load_config
 from belay.embed import make_embedder
 from belay.evals import draft_eval, load_eval, run_eval, save_eval
 from belay.index import Indexer
+from belay.report import build_report
 from belay.search import format_hits, search
 from belay.store import Store
 from belay.transcripts import iter_sessions
@@ -78,6 +80,14 @@ def cmd_eval_draft(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    rows = build_report(iter_sessions(since=args.since, until=args.until))
+    width = max(len(r.label) for r in rows)
+    for r in rows:
+        print(f"{r.label.ljust(width)}  {r.value}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="belay")
     p.add_argument("--config", type=Path, default=None, help="path to belay.toml")
@@ -102,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("eval-draft")
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--limit", type=int, default=40)
+    s = sub.add_parser("report")
+    s.add_argument("--since", type=date.fromisoformat)
+    s.add_argument("--until", type=date.fromisoformat)
     return p
 
 
@@ -111,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.command:
         parser.print_usage(sys.stderr)
         return 2
+    if args.command == "report":
+        return cmd_report(args)
     path = args.config or default_config_path()
     try:
         cfg = load_config(path)
