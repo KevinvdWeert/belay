@@ -86,6 +86,12 @@ def _server(raw: dict) -> ServerConfig:
     for key in ("base_url", "allowed_users"):
         if not raw.get(key):
             raise ConfigError(f"[server] needs {key}")
+    users = raw["allowed_users"]
+    if not isinstance(users, list) or not all(isinstance(u, str) for u in users):
+        raise ConfigError("[server] allowed_users must be a list of strings")
+    for key in ("port", "poll_interval"):
+        if key in raw and (not isinstance(raw[key], int) or isinstance(raw[key], bool)):
+            raise ConfigError(f"[server] {key} must be an integer")
     values = dict(raw)
     for key in SERVER_PATH_KEYS:
         if values.get(key):

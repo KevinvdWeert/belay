@@ -98,3 +98,16 @@ def test_notes_source_of(tmp_path):
         notes_source_of(load_config(write(tmp_path, two)))
     chosen = load_config(write(tmp_path, two + '[server]\nbase_url = "https://belay.example.com"\nallowed_users = ["x"]\nnotes_source = "b"\n'))
     assert notes_source_of(chosen).name == "b"
+
+
+@pytest.mark.parametrize("bad", ['"someone"', "[1, 2]", "[]"])
+def test_server_allowed_users_must_be_list_of_strings(tmp_path, bad):
+    text = SERVER.replace('["someone"]', bad)
+    with pytest.raises(ConfigError, match="allowed_users"):
+        load_config(write(tmp_path, MINIMAL_TOML + text))
+
+
+@pytest.mark.parametrize("key", ["port", "poll_interval"])
+def test_server_ints_must_be_ints(tmp_path, key):
+    with pytest.raises(ConfigError, match=key):
+        load_config(write(tmp_path, MINIMAL_TOML + SERVER + f'{key} = "1"\n'))
