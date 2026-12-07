@@ -70,3 +70,13 @@ class FakeEmbedder:
 
     def embed_query(self, text: str) -> list[float]:
         return self._vec(text)
+
+
+@pytest.fixture
+def make_remote(tmp_path):
+    def factory(repo: RepoHelper, name: str = "remote") -> Path:
+        remote = tmp_path / f"{name}.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(repo.path), str(remote)], check=True,
+                       capture_output=True)
+        return remote
+    return factory
