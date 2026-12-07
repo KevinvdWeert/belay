@@ -4,9 +4,11 @@ from pathlib import Path
 
 from belay.config import Config, ConfigError, default_config_path, load_config
 from belay.embed import make_embedder
+from belay.evals import draft_eval, load_eval, run_eval, save_eval
 from belay.index import Indexer
 from belay.search import format_hits, search
 from belay.store import Store
+from belay.transcripts import iter_sessions
 
 
 def _open(cfg: Config):
@@ -56,6 +58,26 @@ def cmd_sources(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(cfg: Config, args: argparse.Namespace) -> int:
+    items = load_eval(args.file)
+    store, embedder = _open(cfg)
+    try:
+        res = run_eval(store, embedder, items, k=args.k)
+    finally:
+        store.close()
+    print(f"recall@{args.k}: {res.recall:.2f} ({res.total - len(res.misses)}/{res.total})")
+    for item, got in res.misses:
+        print(f"miss: {item.q}\n  expected: {', '.join(item.expect)}\n  got: {', '.join(got) or '-'}")
+    return 0 if res.recall >= args.min else 1
+
+
+def cmd_eval_draft(cfg: Config, args: argparse.Namespace) -> int:
+    items = draft_eval(iter_sessions(), cfg, limit=args.limit)
+    save_eval(args.out, items)
+    print(f"wrote {len(items)} questions to {args.out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="belay")
     p.add_argument("--config", type=Path, default=None, help="path to belay.toml")
@@ -73,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--lang")
     s.add_argument("-k", type=int)
     sub.add_parser("sources")
+    s = sub.add_parser("eval")
+    s.add_argument("file", type=Path)
+    s.add_argument("--min", type=float, default=0.8)
+    s.add_argument("-k", type=int, default=5)
+    s = sub.add_parser("eval-draft")
+    s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--limit", type=int, default=40)
     return p
 
 
@@ -94,4 +123,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_index(cfg, args, True)
     if args.command == "search":
         return cmd_search(cfg, args)
+    if args.command == "eval":
+        return cmd_eval(cfg, args)
+    if args.command == "eval-draft":
+        return cmd_eval_draft(cfg, args)
     return cmd_sources(cfg, args)

@@ -1,0 +1,92 @@
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from belay.config import Config
+from belay.embed import Embedder
+from belay.gitsrc import GitError, list_files
+from belay.search import search
+from belay.store import Store
+from belay.transcripts import Session
+
+FILE_TOOLS = {"Read", "Edit", "Write"}
+MIN_PROMPT = 20
+
+
+@dataclass
+class EvalItem:
+    q: str
+    expect: list[str]
+    source: str | None = None
+
+
+@dataclass
+class EvalResult:
+    recall: float
+    total: int
+    misses: list[tuple[EvalItem, list[str]]] = field(default_factory=list)
+
+
+def load_eval(path: Path) -> list[EvalItem]:
+    raw = yaml.safe_load(Path(path).read_text()) or []
+    return [EvalItem(str(r["q"]), [str(e) for e in r["expect"]], r.get("source")) for r in raw]
+
+
+def save_eval(path: Path, items: list[EvalItem]) -> None:
+    data = [{"q": i.q, "expect": i.expect, **({"source": i.source} if i.source else {})} for i in items]
+    Path(path).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=100))
+
+
+def run_eval(store: Store, embedder: Embedder, items: list[EvalItem], k: int = 5) -> EvalResult:
+    misses = []
+    for item in items:
+        hits = search(store, embedder, item.q, k=k)
+        if not any(h.path in item.expect and (item.source is None or h.source == item.source) for h in hits):
+            misses.append((item, [h.path for h in hits]))
+    total = len(items)
+    return EvalResult((total - len(misses)) / total if total else 0.0, total, misses)
+
+
+def _inside(path: Path, root: Path) -> Path | None:
+    try:
+        return path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return None
+
+
+def draft_eval(sessions: Iterable[Session], cfg: Config, limit: int = 40) -> list[EvalItem]:
+    indexed: dict[str, set[str]] = {}
+
+    def files_of(src) -> set[str]:
+        if src.name not in indexed:
+            try:
+                indexed[src.name] = set(list_files(src.path, src.branch))
+            except GitError:
+                indexed[src.name] = set()
+        return indexed[src.name]
+
+    items: list[EvalItem] = []
+    for session in sessions:
+        if not session.cwd:
+            continue
+        src = next((s for s in cfg.sources if s.path and _inside(Path(session.cwd), s.path) is not None), None)
+        if src is None:
+            continue
+        prompt: str | None = None
+        touched: list[str] = []
+        for turn in [*session.turns, None]:
+            if turn is None or turn.user_text is not None:
+                if prompt and len(prompt.strip()) > MIN_PROMPT and touched:
+                    items.append(EvalItem(prompt.strip(), touched, src.name))
+                prompt, touched = (turn.user_text, []) if turn else (None, [])
+                continue
+            for call in turn.tool_calls:
+                fp = call.input.get("file_path")
+                if call.name not in FILE_TOOLS or not isinstance(fp, str):
+                    continue
+                rel = _inside(Path(fp), src.path)
+                if rel is not None and rel.as_posix() in files_of(src) and rel.as_posix() not in touched:
+                    touched.append(rel.as_posix())
+    return list(reversed(items))[:limit]
