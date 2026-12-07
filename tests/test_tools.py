@@ -6,7 +6,8 @@ import pytest
 from belay.cli import format_sources
 from belay.config import Config, ServerConfig, SourceConfig
 from belay.gitsync import GitAuth
-from belay.index import Indexer
+from belay.filters import MAX_LINE
+from belay.index import IndexResult, Indexer
 from belay.store import Store
 from belay.tools import Tools
 from conftest import FakeEmbedder
@@ -192,3 +193,37 @@ def test_threaded_store_usable_from_other_thread(tmp_path):
     t.start()
     t.join()
     assert errors
+
+
+@pytest.mark.parametrize("path", ["x.pem\n", "x.pem\r", "x.pem\x00", "/x.txt", "../x.txt", "a/../x.txt", "./x.txt",
+                                  "a//x.txt", "a/./x.txt", ""])
+def test_read_lines_rejects_unsafe_paths(make_repo, tmp_path, path):
+    r = code_repo(make_repo, {"x.pem": "KEY\n", "x.txt": "ok\n"})
+    tools, _ = build(tmp_path, code_source(r))
+    out = tools.read_lines("api", path, 1, 5)
+    assert out.startswith("Error:") and "KEY" not in out
+
+
+def test_read_lines_cuts_long_line(make_repo, tmp_path):
+    r = code_repo(make_repo, {"a.md": "a" * 5000 + "\nshort\n"})
+    tools, _ = build(tmp_path, code_source(r))
+    out = tools.read_lines("api", "a.md", 1, 2).splitlines()
+    assert out[1] == "a" * MAX_LINE + "…" and out[2] == "short"
+
+
+def test_read_lines_truncates_total_body(make_repo, tmp_path):
+    r = code_repo(make_repo, {"a.md": "".join(f"{i:03d}" + "x" * 497 + "\n" for i in range(300))})
+    tools, _ = build(tmp_path, code_source(r))
+    lines = tools.read_lines("api", "a.md", 1, 200).splitlines()
+    assert lines[0].split(" · ")[1] == "a.md:1-47"
+    assert len(lines) == 49 and lines[-1] == "[truncated: continue with start=48]"
+    assert len("\n".join(lines[1:-1])) <= 24000
+    assert lines[-2].startswith("046")
+
+
+def test_save_note_reports_index_failure(make_repo, make_remote, tmp_path, monkeypatch):
+    src, _ = notes_setup(make_repo, make_remote, tmp_path)
+    tools, _ = build(tmp_path, src)
+    monkeypatch.setattr(tools.indexer, "index_source", lambda s, full=False: IndexResult(s.name, error="boom"))
+    out = tools.save_note("Late note", "body")
+    assert out.startswith("Saved Claude/") and out.endswith(" (not yet searchable: boom)")

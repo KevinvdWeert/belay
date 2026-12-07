@@ -5,7 +5,7 @@ from belay.chunking.model import split_lines
 from belay.cli import format_sources
 from belay.config import Config, ServerConfig, notes_source_of
 from belay.embed import Embedder
-from belay.filters import find_secret, is_denied
+from belay.filters import MAX_LINE, find_secret, is_denied
 from belay.gitsrc import BlobReader
 from belay.gitsync import GitAuth
 from belay.index import Indexer
@@ -14,7 +14,14 @@ from belay.store import Store
 
 MAX_LINES = 200
 MAX_K = 10
+MAX_BODY = 24000
 REDACTED = "[redacted: possible secret]"
+
+
+def _unsafe(path: str) -> bool:
+    if not path or path.startswith("/") or any(c in path for c in "\n\r\x00"):
+        return True
+    return any(part in ("", ".", "..") for part in path.split("/"))
 
 
 def _error(e: Exception) -> str:
@@ -51,7 +58,7 @@ class Tools:
         state = self.reader.get_source(source)
         if src is None or src.path is None or state is None:
             return f"Error: source {source!r} is unknown or not indexed"
-        if is_denied(path, self.cfg.deny):
+        if _unsafe(path) or is_denied(path, self.cfg.deny):
             return f"Error: {path} is not readable"
         with BlobReader(src.path) as blobs:
             data = blobs.read(state.commit, path)
@@ -67,9 +74,20 @@ class Tools:
         end = min(end, len(lines), start + MAX_LINES - 1)
         if start > end:
             return f"Error: {path} has {len(lines)} lines, nothing in the requested range"
-        header = f"{source} · {path}:{start}-{end} · {state.branch}@{state.commit[:7]}"
-        body = [REDACTED if find_secret(line) else line for line in lines[start - 1:end]]
-        return "\n".join([header, *body])
+        body: list[str] = []
+        used = 0
+        for line in lines[start - 1:end]:
+            text = REDACTED if find_secret(line) else line[:MAX_LINE] + ("…" if len(line) > MAX_LINE else "")
+            if used + len(text) + bool(body) > MAX_BODY:
+                break
+            used += len(text) + bool(body)
+            body.append(text)
+        last = start + len(body) - 1
+        header = f"{source} · {path}:{start}-{last} · {state.branch}@{state.commit[:7]}"
+        out = [header, *body]
+        if last < end:
+            out.append(f"[truncated: continue with start={last + 1}]")
+        return "\n".join(out)
 
     def save_note(self, title: str, body: str, tags: list[str] | None = None,
                   links: list[str] | None = None) -> str:
@@ -78,7 +96,9 @@ class Tools:
             author = (self.cfg.server or ServerConfig(base_url="")).git_author
             with self.write_lock:
                 path = notes.save_note(src, self.auth, author, title, body, tags or [], links or [])
-                self.indexer.index_source(src)
+                result = self.indexer.index_source(src)
+            if result.error:
+                return f"Saved {path} (not yet searchable: {' '.join(result.error.split())})"
             return f"Saved {path}"
         except Exception as e:
             return _error(e)
