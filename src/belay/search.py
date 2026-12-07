@@ -50,18 +50,16 @@ def format_hits(hits: list[ChunkRow], cap_tokens: int = 1500) -> str:
     used = 0
     for n, hit in enumerate(hits, 1):
         sep = 2 if blocks else 0
+        share = (budget - used) // (len(hits) - n + 1) - sep
         header = _header(n, hit)
         block = header + "\n" + hit.body
-        if used + sep + len(block) <= budget:
-            blocks.append(block)
-            used += sep + len(block)
-            continue
         lines = hit.body.split("\n")
-        for keep in range(len(lines) - 1, -1, -1):
-            marker = f"… trimmed at line {hit.start_line + keep}, use read_lines"
-            block = "\n".join([header, *lines[:keep], marker])
-            if used + sep + len(block) <= budget:
-                blocks.append(block)
-                break
-        break
+        keep = len(lines)
+        while len(block) > share and keep > 0:
+            keep -= 1
+            block = "\n".join([header, *lines[:keep], f"… trimmed at line {hit.start_line + keep}, use read_lines"])
+        if len(block) > share:
+            break
+        blocks.append(block)
+        used += sep + len(block)
     return "\n\n".join(blocks)

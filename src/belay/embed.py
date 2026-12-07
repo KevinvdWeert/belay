@@ -2,7 +2,10 @@ from typing import Protocol
 
 from belay.config import Config
 
-BATCH = 64
+BATCH = 4
+QUERY_PREFIX = {
+    "BAAI/bge-small-en-v1.5": "Represent this sentence for searching relevant passages: ",
+}
 
 
 class Embedder(Protocol):
@@ -35,7 +38,7 @@ class FastEmbedder:
         return vectors
 
     def embed_query(self, text: str) -> list[float]:
-        return next(iter(self._model.query_embed(text))).tolist()
+        return next(iter(self._model.query_embed(QUERY_PREFIX.get(self.name, "") + text))).tolist()
 
 
 def make_embedder(cfg: Config) -> Embedder:

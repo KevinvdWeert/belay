@@ -90,9 +90,23 @@ def test_format_notes_and_missing_symbol():
 def test_format_respects_cap():
     out = format_hits([big_row(lines=400)] * 3, 1500)
     assert len(out) // 4 <= 1500 and "use read_lines" in out
-    trimmed_at = int(out.split("trimmed at line ")[1].split(",")[0])
-    assert f"line {trimmed_at - 2} " in out and f"line {trimmed_at - 1} " not in out
+    first = out.split("\n\n[2] ")[0]
+    trimmed_at = int(first.split("trimmed at line ")[1].split(",")[0])
+    assert f"line {trimmed_at - 2} " in first and f"line {trimmed_at - 1} " not in first
 
 
 def test_no_results():
     assert format_hits([], 1500) == "No results."
+
+
+def test_format_shows_every_hit_within_cap():
+    rows = [big_row(lines=400) for _ in range(5)]
+    out = format_hits(rows, 1500)
+    assert len(out) // 4 <= 1500
+    assert all(f"[{n}] " in out for n in range(1, 6))
+
+
+def test_format_short_hits_leave_room_for_long_one():
+    small = row(text="a.py\nx = 1")
+    out = format_hits([small, small, big_row(lines=400)], 1500)
+    assert len(out) > 5000 and len(out) // 4 <= 1500

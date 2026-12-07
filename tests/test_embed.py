@@ -25,3 +25,41 @@ def test_fastembed_default_model():
     assert e.dim == 384 and len(v) == 384
     assert len(e.embed_query("refund handling")) == 384
     assert e.embed_documents([]) == []
+
+
+class RecordingModel:
+    def __init__(self):
+        self.seen = []
+
+    def embed(self, texts, batch_size=256):
+        import numpy as np
+        texts = list(texts)
+        self.seen.append((texts, batch_size))
+        return iter([np.zeros(3) for _ in texts])
+
+    def query_embed(self, query):
+        return self.embed([query])
+
+
+def recording_embedder(model: str) -> FastEmbedder:
+    e = FastEmbedder.__new__(FastEmbedder)
+    e.name, e._model, e._dim = model, RecordingModel(), None
+    return e
+
+
+def test_documents_embedded_in_small_batches():
+    e = recording_embedder("BAAI/bge-small-en-v1.5")
+    e.embed_documents(["a", "b"])
+    assert e._model.seen[0][1] <= 8
+
+
+def test_bge_query_gets_retrieval_prefix():
+    e = recording_embedder("BAAI/bge-small-en-v1.5")
+    e.embed_query("refund handling")
+    assert e._model.seen[0][0] == ["Represent this sentence for searching relevant passages: refund handling"]
+
+
+def test_other_models_query_unchanged():
+    e = recording_embedder("sentence-transformers/all-MiniLM-L6-v2")
+    e.embed_query("refund handling")
+    assert e._model.seen[0][0] == ["refund handling"]
