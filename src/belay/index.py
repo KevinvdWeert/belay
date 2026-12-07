@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from belay.chunking import chunk_file
 from belay.config import Config, SourceConfig
 from belay.embed import Embedder
-from belay.filters import find_secret, is_indexable
+from belay.filters import MAX_BYTES, find_secret, is_denied, is_indexable
 from belay.gitsrc import BlobReader, GitError, changed_files, head, list_files
 from belay.store import FileMeta, Store
 
@@ -27,6 +27,9 @@ class Indexer:
 
     def index_all(self, names: list[str] | None = None, full: bool = False) -> list[IndexResult]:
         known = {s.name for s in self.cfg.sources}
+        if names is None:
+            for stale in self.store.source_names() - known:
+                self.store.delete_source(stale)
         results = [IndexResult(n, error=f"{n}: no such source in config") for n in names or [] if n not in known]
         return results + [self.index_source(s, full) for s in self.cfg.sources if names is None or s.name in names]
 
@@ -35,6 +38,7 @@ class Indexer:
         if src.path is None:
             res.error = f"{src.name}: no local path configured"
             return res
+        current = None
         try:
             new = head(src.path, src.branch)
             state = self.store.get_source(src.name)
@@ -44,25 +48,37 @@ class Indexer:
             elif state.commit == new:
                 return res
             else:
-                todo = changed_files(src.path, state.commit, new)
+                other = self.store.source_models(src.name) - {self.embedder.name}
+                if other:
+                    res.error = (f"{src.name} was indexed with {', '.join(sorted(other))}, not "
+                                 f"{self.embedder.name}: run belay reindex --source {src.name}")
+                    return res
+                try:
+                    todo = changed_files(src.path, state.commit, new)
+                except GitError:
+                    todo = sorted(self.store.source_paths(src.name) | set(list_files(src.path, new)))
             with BlobReader(src.path) as blobs:
-                for path in todo:
-                    self._index_file(src, new, path, blobs.read(new, path), res)
+                for current in todo:
+                    self._index_file(src, new, current, blobs, res)
         except GitError as e:
             res.error = f"{src.name} (branch {src.branch}, path {src.path}): {e}"
+            return res
+        except Exception as e:
+            res.error = f"{src.name}: {current or 'indexing'}: {type(e).__name__}: {e}"
             return res
         self.store.set_source(src.name, src.branch, new)
         return res
 
-    def _index_file(self, src: SourceConfig, commit: str, path: str, data: bytes | None, res: IndexResult) -> None:
+    def _index_file(self, src: SourceConfig, commit: str, path: str, blobs: BlobReader, res: IndexResult) -> None:
+        if src.collection == "notes" and not path.lower().endswith(".md"):
+            return
         res.files += 1
-        if data is None:
+        if is_denied(path, self.cfg.deny):
             res.removed += self.store.delete_file(src.name, path)
             return
-        if src.collection == "notes" and not path.lower().endswith(".md"):
-            res.files -= 1
-            return
-        if not is_indexable(path, data, self.cfg.deny):
+        size = blobs.size(commit, path)
+        data = blobs.read(commit, path) if size is not None and size <= MAX_BYTES else None
+        if data is None or not is_indexable(path, data, self.cfg.deny):
             res.removed += self.store.delete_file(src.name, path)
             return
         chunks = []

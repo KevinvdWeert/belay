@@ -84,3 +84,11 @@ def test_missing_config_message(tmp_path, capsys):
 
 def test_no_command_prints_usage(capsys):
     assert main([]) == 2
+
+
+def test_model_dimension_change_is_a_clear_error(make_repo, tmp_path, capsys, monkeypatch):
+    cfg = write_config(tmp_path, retry_repo(make_repo))
+    main(["--config", cfg, "index"])
+    monkeypatch.setattr(belay.cli, "make_embedder", lambda cfg: FakeEmbedder(dim=16))
+    assert main(["--config", cfg, "index"]) == 2
+    assert "dimension" in capsys.readouterr().err

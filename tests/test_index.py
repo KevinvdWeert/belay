@@ -142,3 +142,69 @@ def test_index_all_filters_names(make_repo, tmp_path):
         x.write("a.py", "x = 1\n"); x.commit("1")
     results = indexer(tmp_path, source(a), source(b)).index_all(["b"])
     assert [r.source for r in results] == ["b"]
+
+
+def test_one_bad_file_does_not_abort_other_sources(make_repo, tmp_path, monkeypatch):
+    import belay.index
+    real = belay.index.chunk_file
+
+    def boom(path, content):
+        if path == "bad.py":
+            raise RuntimeError("parser exploded")
+        return real(path, content)
+
+    monkeypatch.setattr(belay.index, "chunk_file", boom)
+    a, b = make_repo("a"), make_repo("b")
+    a.write("bad.py", "x = 1\n"); a.commit("1")
+    b.write("ok.py", "y = 2\n"); b.commit("1")
+    results = indexer(tmp_path, source(a), source(b)).index_all()
+    assert "bad.py" in results[0].error and "parser exploded" in results[0].error
+    assert results[1].error is None and results[1].files == 1
+
+
+def test_cheap_checks_happen_before_reading(make_repo, tmp_path, monkeypatch):
+    from belay.gitsrc import BlobReader
+    read = []
+    real = BlobReader.read
+    monkeypatch.setattr(BlobReader, "read", lambda self, ref, path: read.append(path) or real(self, ref, path))
+    r = make_repo("vault")
+    r.write_bytes("img.png", b"\x89PNG" * 10); r.write("big.md", "x\n" * 300_000); r.write(".env.md", "a\n")
+    r.write("ok.md", "# A\nb\n"); r.commit("1")
+    ix = indexer(tmp_path, source(r, collection="notes"))
+    ix.index_source(SRC)
+    assert read == ["ok.md"] and paths(ix) == {"ok.md"}
+
+
+def test_missing_old_commit_recovers(make_repo, tmp_path):
+    r = make_repo(); r.write("a.py", "def f():\n    return 1\n\n\ndef g():\n    return 2\n"); r.write("b.py", "y = 2\n")
+    r.commit("1")
+    emb = FakeEmbedder()
+    ix = indexer(tmp_path, source(r), embedder=emb)
+    ix.index_source(SRC)
+    ix.store.set_source(SRC.name, "main", "0" * 40)
+    r.rm("b.py"); r.write("a.py", "def f():\n    return 1\n\n\ndef g():\n    return 3\n"); r.commit("2")
+    res = ix.index_source(SRC)
+    assert res.error is None and paths(ix) == {"a.py"} and res.added == 1
+
+
+def test_model_change_requires_reindex(make_repo, tmp_path):
+    r = make_repo(); r.write("a.py", "x = 1\n"); r.commit("1")
+    ix = indexer(tmp_path, source(r))
+    ix.index_source(SRC)
+    r.write("a.py", "x = 2\n"); r.commit("2")
+    other = FakeEmbedder(); other.name = "other"
+    ix2 = Indexer(ix.store, other, ix.cfg)
+    res = ix2.index_source(SRC)
+    assert res.error and "reindex" in res.error
+    assert ix2.index_source(SRC, full=True).error is None
+
+
+def test_index_all_prunes_removed_sources(make_repo, tmp_path):
+    a, b = make_repo("a"), make_repo("b")
+    for x in (a, b):
+        x.write("a.py", "x = 1\n"); x.commit("1")
+    ix = indexer(tmp_path, source(a), source(b))
+    ix.index_all()
+    Indexer(ix.store, ix.embedder, Config(data_dir=tmp_path / "data", sources=[source(a)])).index_all()
+    assert [s.name for s in ix.store.stats()] == ["a"]
+    assert {r[0] for r in ix.store.db.execute("SELECT DISTINCT source FROM chunks")} == {"a"}

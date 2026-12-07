@@ -118,3 +118,21 @@ def test_reopen_existing_db(tmp_path):
     seeded_store(tmp_path).close()
     s = Store(tmp_path / "t.db", dim=4)
     assert len(s.fts_search("handle_refund", 5)) == 1 and len(s.vec_search(V1, 5)) == 2
+
+
+def test_reopen_with_other_dim_raises(tmp_path):
+    from belay.store import StoreError
+    Store(tmp_path / "t.db", dim=4).close()
+    with pytest.raises(StoreError, match="dimension"):
+        Store(tmp_path / "t.db", dim=8)
+
+
+def test_open_read_only_without_dim(tmp_path):
+    seeded_store(tmp_path).close()
+    s = Store(tmp_path / "t.db")
+    assert s.dim == 4 and len(s.fts_search("handle_refund", 5)) == 1
+
+
+def test_source_paths_and_models(tmp_path):
+    s = seeded_store(tmp_path)
+    assert s.source_paths("api") == {"x.py"} and s.source_models("api") == {"m"}

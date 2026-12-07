@@ -67,6 +67,10 @@ class FileMeta:
     model: str
 
 
+class StoreError(Exception):
+    pass
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -77,14 +81,15 @@ def fts_query(query: str) -> str:
 
 
 class Store:
-    def __init__(self, path: Path, dim: int):
+    def __init__(self, path: Path, dim: int | None = None):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.enable_load_extension(True)
         sqlite_vec.load(self.db)
         self.db.enable_load_extension(False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(f"""
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS chunks (
                 id INTEGER PRIMARY KEY, collection TEXT NOT NULL, source TEXT NOT NULL,
                 branch TEXT NOT NULL, path TEXT NOT NULL, start_line INTEGER NOT NULL,
@@ -95,12 +100,23 @@ class Store:
             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
                 text, symbol, path, content='chunks', content_rowid='id',
                 tokenize="unicode61 tokenchars '_'");
-            CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0(
-                embedding float[{dim}] distance_metric=cosine, collection text, source text);
             CREATE TABLE IF NOT EXISTS sources (
                 name TEXT PRIMARY KEY, branch TEXT NOT NULL, commit_sha TEXT NOT NULL,
                 indexed_at TEXT NOT NULL);
         """)
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'dim'").fetchone()
+        stored = int(row[0]) if row else None
+        if stored is not None and dim is not None and stored != dim:
+            self.db.close()
+            raise StoreError(f"{path} was built with embedding dimension {stored}, the model gives {dim}: "
+                             f"delete it and run belay index")
+        self.dim = stored or dim
+        if self.dim is None:
+            return
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO meta VALUES ('dim', ?)", (str(self.dim),))
+            self.db.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0("
+                            f"embedding float[{self.dim}] distance_metric=cosine, collection text, source text)")
 
     def get_source(self, name: str) -> SourceState | None:
         row = self.db.execute("SELECT name, branch, commit_sha, indexed_at FROM sources WHERE name = ?",
@@ -110,6 +126,16 @@ class Store:
     def set_source(self, name: str, branch: str, commit: str) -> None:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO sources VALUES (?, ?, ?, ?)", (name, branch, commit, _now()))
+
+    def source_names(self) -> set[str]:
+        rows = self.db.execute("SELECT name FROM sources UNION SELECT DISTINCT source FROM chunks")
+        return {r[0] for r in rows}
+
+    def source_paths(self, name: str) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT DISTINCT path FROM chunks WHERE source = ?", (name,))}
+
+    def source_models(self, name: str) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT DISTINCT model FROM chunks WHERE source = ?", (name,))}
 
     def known_hashes(self, source: str, path: str) -> set[str]:
         rows = self.db.execute("SELECT sha256 FROM chunks WHERE source = ? AND path = ?", (source, path))

@@ -9,7 +9,7 @@ from belay.evals import draft_eval, load_eval, run_eval, save_eval
 from belay.index import Indexer
 from belay.report import build_report
 from belay.search import format_hits, search
-from belay.store import Store
+from belay.store import Store, StoreError
 from belay.transcripts import iter_sessions
 
 
@@ -47,7 +47,7 @@ def cmd_sources(cfg: Config, args: argparse.Namespace) -> int:
     if not cfg.db_path.exists():
         print("No index yet: run belay index")
         return 0
-    store = Store(cfg.db_path, dim=1)
+    store = Store(cfg.db_path)
     try:
         stats = store.stats()
     finally:
@@ -132,6 +132,14 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f"belay: cannot load config {path}: {e}", file=sys.stderr)
         return 2
+    try:
+        return run(cfg, args)
+    except StoreError as e:
+        print(f"belay: {e}", file=sys.stderr)
+        return 2
+
+
+def run(cfg: Config, args: argparse.Namespace) -> int:
     if args.command == "index":
         return cmd_index(cfg, args, args.full)
     if args.command == "reindex":
