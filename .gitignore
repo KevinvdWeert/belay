@@ -6,3 +6,4 @@ belay.toml
 __pycache__/
 *.pyc
 .env
+.superpowers/
